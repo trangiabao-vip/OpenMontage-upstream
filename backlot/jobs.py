@@ -201,18 +201,15 @@ def gpu_queue_status(*, now: float | None = None, threshold: int = 20, max_wait_
     age_deadline = (oldest + max_wait_seconds) if oldest is not None else None
     postponed_until = float(control["postpone_until"] or 0) if control else 0
     forced = bool(control and control["force_start"])
-    # Policy (2026-12-12): queued jobs NEVER auto-provision a GPU pod.
-    # Reaching a queue-size threshold or waiting past a deadline no longer
-    # starts anything. A pod starts only on an explicit manual request:
-    # the admin "Chạy ngay hàng đợi" button, or a customer confirming
-    # "mở Pod ngay" on submit (dispatch_now -> force_start). The threshold
-    # and age fields above are kept for visibility only.
+    # A queued GPU job may start automatically once the configured threshold
+    # or age deadline is reached. dispatch_now still requests an immediate
+    # start. The UI and scheduler now use the same policy.
     return {
         "queued": count, "running": int(running["count"] or 0),
         "threshold": threshold, "oldest_created_at": oldest,
         "age_deadline": age_deadline, "postponed_until": postponed_until or None,
-        "force_start": forced, "should_start": bool(count and forced),
-        "trigger": "manual" if forced else None,
+        "force_start": forced, "should_start": bool(count and (forced or count >= threshold or (age_deadline is not None and now >= age_deadline))),
+        "trigger": "manual" if forced else ("threshold" if count >= threshold else ("age_deadline" if age_deadline is not None and now >= age_deadline else None)),
         "updated_at": float(control["updated"]) if control else now,
     }
 

@@ -2355,7 +2355,7 @@ async def _run_gpu_lease_watchdog() -> None:
                     provider_runtime = (provider_pod or {}).get("runtime") if isinstance(provider_pod, dict) else None
                     lease = await asyncio.to_thread(gpu_sessions.active_lease)
                     lease_started = float((lease or {}).get("started_at") or 0)
-                    startup_timeout = max(120, int(os.environ.get("MONTAGE_GPU_RUNTIME_STARTUP_TIMEOUT_SECONDS", "180")))
+                    startup_timeout = max(120, int(os.environ.get("MONTAGE_GPU_RUNTIME_STARTUP_TIMEOUT_SECONDS", "1200")))
                     runtime_missing = provider_status == "RUNNING" and not isinstance(provider_runtime, dict)
                     if runtime_missing and lease_started and time.time() - lease_started > startup_timeout:
                         elapsed = round(time.time() - lease_started, 1)
@@ -2457,7 +2457,7 @@ async def _create_gpu_pod() -> dict:
 
 async def _run_gpu_queue_scheduler() -> None:
     """Provision when the persistent Backlot GPU queue reaches its policy."""
-    threshold = max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "20")))
+    threshold = max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "1")))
     max_wait = max(60, int(os.environ.get("MONTAGE_GPU_QUEUE_MAX_WAIT_SECONDS", "86400")))
     while True:
         try:
@@ -3138,7 +3138,7 @@ def create_app() -> FastAPI:
         user = await _identity(request)
         if not user.get("is_admin"):
             raise HTTPException(status_code=403, detail="Chỉ quản trị viên được quản lý hàng đợi GPU")
-        threshold = max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "20")))
+        threshold = max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "1")))
         max_wait = max(60, int(os.environ.get("MONTAGE_GPU_QUEUE_MAX_WAIT_SECONDS", "86400")))
         status = await asyncio.to_thread(job_store.gpu_queue_status, threshold=threshold, max_wait_seconds=max_wait)
         lease = await asyncio.to_thread(gpu_sessions.active_lease)
@@ -3796,6 +3796,13 @@ def create_app() -> FastAPI:
         invalid_settings = sorted(set(settings) - allowed_settings)
         if invalid_settings:
             raise HTTPException(status_code=400, detail=f"Setting không có trong schema WanGP của model: {', '.join(invalid_settings[:20])}")
+        image_mode = str(settings.get("image_prompt_type") or "")
+        if image_mode == "S" and settings.get("image_end"):
+            raise HTTPException(status_code=400, detail="image_prompt_type=S chỉ nhận ảnh bắt đầu; hãy bỏ image_end hoặc dùng mode SE.")
+        if image_mode == "E" and settings.get("image_start"):
+            raise HTTPException(status_code=400, detail="image_prompt_type=E chỉ nhận ảnh kết thúc; hãy bỏ image_start hoặc dùng mode SE.")
+        if image_mode == "SE" and (not settings.get("image_start") or not settings.get("image_end")):
+            raise HTTPException(status_code=400, detail="image_prompt_type=SE bắt buộc có cả ảnh bắt đầu và ảnh kết thúc.")
         options["settings"] = settings
         for key in ("width", "height", "num_frames", "num_inference_steps", "seed"):
             options.pop(key, None)
@@ -3844,7 +3851,7 @@ def create_app() -> FastAPI:
         if _job_wakeup:
             _job_wakeup.set()
         queue = await asyncio.to_thread(job_store.gpu_queue_status,
-                                        threshold=max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "20"))),
+                                        threshold=max(1, int(os.environ.get("MONTAGE_GPU_QUEUE_MIN_JOBS", "1"))),
                                         max_wait_seconds=max(60, int(os.environ.get("MONTAGE_GPU_QUEUE_MAX_WAIT_SECONDS", "86400"))))
         return {"ok": True, "job_id": job["id"], "status": job["status"], "queue": queue,
                 "pod_start_requested": dispatch_now,
