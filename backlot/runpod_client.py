@@ -219,8 +219,7 @@ class RunPodClient:
         payload = {
             "templateId": template_id,
             "name": managed_prefix + uuid.uuid4().hex[:12],
-            # Lock the allocation to A40. Omit minRamPerGpu so RunPod can
-            # choose any available A40 host without an artificial threshold.
+            # Lock the allocation to A40 and let RunPod choose any host.
             "gpu": {"id": gpu_sessions.PILOT_GPU_TYPE, "count": 1},
         }
         result = self._request("POST", "/pods", payload)
