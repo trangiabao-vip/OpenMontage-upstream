@@ -2347,7 +2347,34 @@ async def _run_gpu_lease_watchdog() -> None:
                     _logger.critical("GPU lease is active but RunPod API credential is unavailable to the watchdog")
                 else:
                     client = RunPodClient()
-                    await asyncio.to_thread(gpu_sessions.watchdog_tick, client.get_pod, client.delete_pod)
+                    # A priced RunPod allocation can remain RUNNING without a
+                    # runtime object. It never exposes worker ports, so leave
+                    # no queue permanently blocked on that allocation.
+                    provider_pod = await asyncio.to_thread(client.get_pod, pod_id)
+                    provider_status = pod_lifecycle_status(provider_pod)
+                    provider_runtime = (provider_pod or {}).get("runtime") if isinstance(provider_pod, dict) else None
+                    lease = await asyncio.to_thread(gpu_sessions.active_lease)
+                    lease_started = float((lease or {}).get("started_at") or 0)
+                    startup_timeout = max(120, int(os.environ.get("MONTAGE_GPU_RUNTIME_STARTUP_TIMEOUT_SECONDS", "180")))
+                    runtime_missing = provider_status == "RUNNING" and not isinstance(provider_runtime, dict)
+                    if runtime_missing and lease_started and time.time() - lease_started > startup_timeout:
+                        elapsed = round(time.time() - lease_started, 1)
+                        _log_wan2gp_jobs_for_pod(
+                            pod_id, "pod_runtime_missing_timeout",
+                            provider_status=provider_status, startup_timeout_seconds=startup_timeout,
+                            elapsed_seconds=elapsed, recycled_at=datetime.now(timezone.utc).isoformat(),
+                        )
+                        deleted = await asyncio.to_thread(client.delete_pod, pod_id)
+                        if not deleted.get("confirmed"):
+                            raise RuntimeError("RunPod Pod RUNNING nhưng thiếu runtime và chưa xác nhận được lệnh recycle")
+                        await asyncio.to_thread(gpu_sessions.stop_lease_confirmed, "provider_runtime_missing_timeout")
+                        await asyncio.to_thread(job_store.request_gpu_queue_start)
+                        _log_queued_wan2gp_jobs(
+                            "pod_recycled_runtime_missing", pod_id=pod_id,
+                            reason="provider_runtime_missing_timeout", elapsed_seconds=elapsed,
+                        )
+                    else:
+                        await asyncio.to_thread(gpu_sessions.watchdog_tick, client.get_pod, client.delete_pod)
                     updated = await asyncio.to_thread(gpu_sessions.ledger_snapshot)
                     if pod_id and updated.get("state") == "stopped":
                         _log_wan2gp_jobs_for_pod(
