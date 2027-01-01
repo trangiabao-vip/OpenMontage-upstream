@@ -219,8 +219,9 @@ class RunPodClient:
         payload = {
             "templateId": template_id,
             "name": managed_prefix + uuid.uuid4().hex[:12],
-            "gpu": {"id": gpu_sessions.PILOT_GPU_TYPE, "count": 1,
-                     "minRamPerGpu": gpu_sessions.PILOT_MIN_RAM_GB},
+            # Lock the allocation to A40. Omit minRamPerGpu so RunPod can
+            # choose any available A40 host without an artificial threshold.
+            "gpu": {"id": gpu_sessions.PILOT_GPU_TYPE, "count": 1},
         }
         result = self._request("POST", "/pods", payload)
         if not isinstance(result, dict) or not result.get("id"):
